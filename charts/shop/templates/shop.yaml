@@ -1,0 +1,55 @@
+{{- /* The shop in the release namespace: storefront, cart, the payments stub
+and the load generator, each a script of app/ on the distroless Node image. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-app
+  namespace: {{ .Release.Namespace }}
+  labels: {app.kubernetes.io/part-of: shop}
+data:
+  {{- range $f := list "http.mjs" "storefront.mjs" "cart.mjs" "payments.mjs" "loadgen.mjs" }}
+  {{ $f }}: {{ $.Files.Get (printf "app/%s" $f) | quote }}
+  {{- end }}
+---
+{{ include "shop.node" (dict "root" . "name" "storefront" "script" "storefront.mjs" "v" .Values.storefront "probes" true
+  "env" (list
+    (dict "name" "CART_URL" "value" "http://cart:8080")
+    (dict "name" "CHECKOUT_URL" "value" .Values.checkout.url)
+    (dict "name" "PAYMENTS_URL" "value" "http://payments-stub:8080")
+    (dict "name" "RECOMMENDATIONS_URL" "value" (printf "http://rotelle.%s.svc:8080" .Values.rotelle.namespace)))) }}
+---
+{{ include "shop.node" (dict "root" . "name" "cart" "script" "cart.mjs" "v" .Values.cart "probes" true "env" (list)) }}
+---
+{{ include "shop.node" (dict "root" . "name" "payments-stub" "script" "payments.mjs" "v" .Values.paymentsStub "probes" false
+  "env" (list (dict "name" "LATENCY_MS" "value" (toString .Values.paymentsStub.latencyMs)))) }}
+---
+{{ include "shop.node" (dict "root" . "name" "loadgen" "script" "loadgen.mjs" "v" .Values.loadgen "probes" true "port" (int .Values.loadgen.metricsPort)
+  "env" (list
+    (dict "name" "STOREFRONT_URL" "value" "http://storefront:8080")
+    (dict "name" "JOURNEY_INTERVAL_MS" "value" (toString .Values.loadgen.journeyIntervalMs))
+    (dict "name" "PROBE_INTERVAL_MS" "value" (toString .Values.loadgen.probeIntervalMs))
+    (dict "name" "PROBE_TIMEOUT_MS" "value" (toString .Values.loadgen.probeTimeoutMs))
+    (dict "name" "METRICS_PORT" "value" (toString .Values.loadgen.metricsPort))
+    (dict "name" "PROBES" "value" (printf "rotelle=http://rotelle.%s.svc:8080/" .Values.rotelle.namespace)))) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: storefront
+  namespace: {{ .Release.Namespace }}
+  labels: {app: storefront, app.kubernetes.io/part-of: shop}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: storefront}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payments-stub
+  namespace: {{ .Release.Namespace }}
+  labels: {app: payments-stub, app.kubernetes.io/part-of: shop}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: payments-stub}

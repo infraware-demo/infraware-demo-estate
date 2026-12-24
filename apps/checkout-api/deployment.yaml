@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-api
+  namespace: payments
+  labels:
+    app: checkout-api
+spec:
+  replicas: 3
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: checkout-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: checkout-api
+      annotations:
+        # sha256 of server.mjs in configmap.yaml: a new script rolls the pods
+        checksum/server: "943b6bbda63ab5db18564ffd0f397266a616d9f62c80c0e967a27e834fdd4e4f"
+    spec:
+      serviceAccountName: checkout-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: checkout-api
+          image: gcr.io/distroless/nodejs22-debian13@sha256:df9874dc88ade797f8d64afe03815591fc71eb3d8d4a86bf2bda04275b21dab1
+          imagePullPolicy: IfNotPresent
+          args:
+            - /app/server.mjs
+          env:
+            - name: CACHE_MAX_ENTRIES
+              value: "50000"
+            - name: CACHE_ENTRY_BYTES
+              value: "3072"
+            - name: CACHE_FILL_SECONDS
+              value: "50"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 384Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: app
+          configMap:
+            name: checkout-api

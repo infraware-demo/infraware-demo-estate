@@ -1,0 +1,82 @@
+{{- /* The namespace starts default-deny, then one allow-list per pod. Nothing in the
+shop reaches outside the cluster. */}}
+{{- $r := .Values.rotelle }}
+{{- $ns := .Release.Namespace }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: storefront
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {app: storefront}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: loadgen}}}]
+      ports: [{port: 8080, protocol: TCP}]
+  egress:
+    {{- include "shop.dns" . | nindent 4 }}
+    - to: [{podSelector: {matchLabels: {app: cart}}}, {podSelector: {matchLabels: {app: payments-stub}}}]
+      ports: [{port: 8080, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.checkout.namespace | quote }}}}
+          podSelector: {matchLabels: {app: checkout-api}}
+      ports: [{port: 8080, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $r.namespace | quote }}}}
+          podSelector: {matchLabels: {app: rotelle}}
+      ports: [{port: 8080, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cart
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {app: cart}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: storefront}}}]
+      ports: [{port: 8080, protocol: TCP}]
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payments-stub
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {app: payments-stub}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: storefront}}}]
+      ports: [{port: 8080, protocol: TCP}]
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loadgen
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {app: loadgen}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.monitoring.namespace | quote }}}}}]
+      ports: [{port: {{ int .Values.loadgen.metricsPort }}, protocol: TCP}]
+  egress:
+    {{- include "shop.dns" . | nindent 4 }}
+    - to: [{podSelector: {matchLabels: {app: storefront}}}]
+      ports: [{port: 8080, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $r.namespace | quote }}}}
+          podSelector: {matchLabels: {app: rotelle}}
+      ports: [{port: 8080, protocol: TCP}]

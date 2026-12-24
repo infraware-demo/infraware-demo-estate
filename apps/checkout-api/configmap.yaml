@@ -1,0 +1,133 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: checkout-api
+  namespace: payments
+  labels:
+    app: checkout-api
+data:
+  server.mjs: |
+    // checkout-api, a demo service on sample data only: it serves nothing real. It
+    // fills an in-memory cache up to CACHE_MAX_ENTRIES entries of CACHE_ENTRY_BYTES
+    // bytes over CACHE_FILL_SECONDS, so its memory grows with the cache: 50000
+    // entries stay near 210 MiB, 200000 reach about 650 MiB, over a 512Mi limit.
+    // With GATEWAY_KEY_ROTATED_AT set, each pod opens a payment gateway session at
+    // start, and a session opened before that time is revoked at it: the process
+    // exits 1 until the pod is replaced. Unset, no session is opened.
+    import { randomUUID } from "node:crypto";
+    import fs from "node:fs";
+    import http from "node:http";
+    import path from "node:path";
+
+    function intFromEnv(name, fallback, min) {
+      const raw = process.env[name];
+      if (raw === undefined || raw === "") return fallback;
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < min) {
+        console.error(`checkout-api: ${name} must be an integer of at least ${min}, got ${JSON.stringify(raw)}`);
+        process.exit(2);
+      }
+      return n;
+    }
+
+    const maxEntries = intFromEnv("CACHE_MAX_ENTRIES", 50000, 0);
+    const entryBytes = intFromEnv("CACHE_ENTRY_BYTES", 3072, 1);
+    const fillSeconds = intFromEnv("CACHE_FILL_SECONDS", 50, 1);
+    const port = intFromEnv("PORT", 8080, 1);
+
+    function rotationFromEnv() {
+      const raw = process.env.GATEWAY_KEY_ROTATED_AT;
+      if (raw === undefined || raw === "") return null;
+      const at = Date.parse(raw);
+      if (Number.isNaN(at)) {
+        console.error(`checkout-api: GATEWAY_KEY_ROTATED_AT must be a time (ISO 8601), got ${JSON.stringify(raw)}`);
+        process.exit(2);
+      }
+      return at;
+    }
+
+    // The session cached for the life of the pod: read if there, opened and written otherwise.
+    function gatewaySession(dir) {
+      const file = path.join(dir, "gateway-session.json");
+      try {
+        const cached = JSON.parse(fs.readFileSync(file, "utf8"));
+        console.log(`checkout-api: payment gateway session ${cached.id} read from ${file} (opened ${cached.openedAt})`);
+        return { ...cached, file };
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+      const session = { id: randomUUID().slice(0, 8), openedAt: new Date().toISOString() };
+      fs.writeFileSync(file, JSON.stringify(session));
+      console.log(`checkout-api: payment gateway session ${session.id} opened, cached in ${file} for the life of the pod`);
+      return { ...session, file };
+    }
+
+    function revoked(session, rotatedAt) {
+      console.error(
+        `checkout-api: payment gateway session ${session.id} (opened ${session.openedAt}) was revoked by the gateway's ` +
+          `key rotation at ${new Date(rotatedAt).toISOString()}: every call answers 401. This build reads its session ` +
+          `from ${session.file} at start and keeps it for the life of the pod; a new pod opens a new session. Exiting.`,
+      );
+      process.exit(1);
+    }
+
+    const rotatedAt = rotationFromEnv();
+    if (rotatedAt !== null) {
+      const session = gatewaySession(process.env.GATEWAY_SESSION_DIR || "/var/cache/checkout");
+      if (Date.parse(session.openedAt) < rotatedAt) {
+        const wait = rotatedAt - Date.now();
+        if (wait <= 0) revoked(session, rotatedAt);
+        else if (wait < 2 ** 31) setTimeout(() => revoked(session, rotatedAt), wait);
+      }
+    }
+
+    // Entries live in slabs of SLAB entries, one Buffer each, so the memory is the
+    // entries and little else. Every byte is written, so every page is resident.
+    const SLAB = 256;
+    const slabs = [];
+    let entries = 0;
+    const tickMs = 100;
+    const perTick = Math.max(1, Math.ceil(maxEntries / ((fillSeconds * 1000) / tickMs)));
+
+    function fill() {
+      const target = Math.min(maxEntries, entries + perTick);
+      while (entries < target) {
+        const slot = entries % SLAB;
+        if (slot === 0) slabs.push(Buffer.alloc(SLAB * entryBytes));
+        const n = Math.min(SLAB - slot, target - entries);
+        slabs[slabs.length - 1].fill((entries & 0xfe) | 1, slot * entryBytes, (slot + n) * entryBytes);
+        entries += n;
+      }
+      if (entries < maxEntries) setTimeout(fill, tickMs);
+      else console.log(`checkout-api: cache full at ${entries} entries`);
+    }
+
+    function metrics() {
+      const lines = [
+        ["checkout_cache_entries", "gauge", "Entries in the cache.", entries],
+        ["checkout_cache_max_entries", "gauge", "CACHE_MAX_ENTRIES.", maxEntries],
+        ["checkout_cache_bytes", "gauge", "Bytes held by cache entries.", entries * entryBytes],
+        ["process_resident_memory_bytes", "gauge", "Resident memory size in bytes.", process.memoryUsage().rss],
+      ];
+      return lines.map(([n, t, h, v]) => `# HELP ${n} ${h}\n# TYPE ${n} ${t}\n${n} ${v}\n`).join("");
+    }
+
+    const server = http.createServer((req, res) => {
+      if (req.method !== "GET") {
+        res.writeHead(405).end();
+      } else if (req.url === "/healthz") {
+        res.writeHead(200, { "content-type": "text/plain" }).end("ok\n");
+      } else if (req.url === "/metrics") {
+        res.writeHead(200, { "content-type": "text/plain; version=0.0.4" }).end(metrics());
+      } else if (req.url === "/api/checkout") {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ status: "ok", cached: entries }));
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+
+    server.listen(port, "0.0.0.0", () => {
+      console.log(`checkout-api: listening on ${port}, cache ${maxEntries} entries of ${entryBytes} bytes over ${fillSeconds}s`);
+      fill();
+    });
+    for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(() => process.exit(0)));

@@ -1,0 +1,31 @@
+# HTTP on 8080 from this namespace, from monitoring's scrape and from the shop's storefront; no egress at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: checkout-api
+  namespace: payments
+  labels:
+    app: checkout-api
+spec:
+  podSelector:
+    matchLabels:
+      app: checkout-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: shop
+          podSelector:
+            matchLabels:
+              app: storefront
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress: []

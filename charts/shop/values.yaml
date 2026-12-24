@@ -1,0 +1,58 @@
+# The demo shop around checkout-api: the values of Helm release shop in namespace
+# shop. The chart writes into that namespace and nowhere else; the namespace itself
+# is made outside it. checkout-api and Rotelle, the recommendations service, are not
+# part of this release.
+
+# Images by digest only. With `mirror` set, every image is pulled from under it by
+# the same digest.
+mirror: ""
+imagePullSecrets: []
+images:
+  node:
+    repository: gcr.io/distroless/nodejs22-debian13
+    tag: nonroot
+    digest: sha256:df9874dc88ade797f8d64afe03815591fc71eb3d8d4a86bf2bda04275b21dab1
+
+# Where the shop finds checkout-api.
+checkout:
+  namespace: payments
+  url: http://checkout-api.payments.svc:80
+
+storefront:
+  replicas: 2
+  resources:
+    requests: {cpu: 20m, memory: 48Mi}
+    limits: {memory: 128Mi}
+
+# Carts live in memory: one replica holds them all.
+cart:
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 128Mi}
+
+# Stands in for a card processor.
+paymentsStub:
+  replicas: 2
+  latencyMs: 60
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 128Mi}
+
+loadgen:
+  journeyIntervalMs: 2000
+  probeIntervalMs: 1000
+  probeTimeoutMs: 5000
+  metricsPort: 9100
+  resources:
+    requests: {cpu: 20m, memory: 48Mi}
+    limits: {memory: 128Mi}
+
+# The namespace of Rotelle, the shop's recommendations service: the storefront shows
+# recommendations when it answers, and the load generator probes it.
+rotelle:
+  namespace: rotelle
+
+# The monitoring namespace, whose Prometheus scrapes the load generator.
+monitoring:
+  namespace: monitoring

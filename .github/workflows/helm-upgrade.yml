@@ -1,0 +1,31 @@
+name: Helm upgrade
+
+# Stands for the pipeline of release shop. The cluster's API server admits no GitHub runner, so this workflow holds no
+# credential and upgrades nothing: it checks that the chart renders from the values file, for every pull request and on
+# main. The upgrade itself is started from the cluster's side, from this chart and this file at main, by an identity
+# that may write in namespace shop only (README.md).
+
+on:
+  pull_request:
+    paths: ["charts/shop/**", ".github/workflows/helm-upgrade.yml"]
+  push:
+    branches: [main]
+    paths: ["charts/shop/**", ".github/workflows/helm-upgrade.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  shop:
+    name: Render release shop
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Lint and render the chart with its values file
+        run: |
+          helm lint charts/shop -f charts/shop/values.yaml
+          helm template shop charts/shop --namespace shop -f charts/shop/values.yaml > /dev/null
+          echo "::notice title=Rendered, not upgraded::Release shop is upgraded from the cluster's side (README.md)."
