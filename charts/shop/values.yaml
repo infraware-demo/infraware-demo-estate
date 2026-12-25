@@ -29,7 +29,7 @@ cart:
   replicas: 1
   resources:
     requests: {cpu: 10m, memory: 48Mi}
-    limits: {memory: 256Mi}
+    limits: {memory: 128Mi}
 
 # Stands in for a card processor.
 paymentsStub:

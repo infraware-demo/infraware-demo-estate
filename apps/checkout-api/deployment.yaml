@@ -40,7 +40,7 @@ spec:
             - /app/server.mjs
           env:
             - name: CACHE_MAX_ENTRIES
-              value: "200000"
+              value: "50000"
             - name: CACHE_ENTRY_BYTES
               value: "3072"
             - name: CACHE_FILL_SECONDS
@@ -56,9 +56,9 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 640Mi
+              memory: 384Mi
             limits:
-              memory: 768Mi
+              memory: 512Mi
           volumeMounts:
             - name: app
               mountPath: /app
