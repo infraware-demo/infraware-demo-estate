@@ -40,7 +40,7 @@ spec:
             - /app/server.mjs
           env:
             - name: CACHE_MAX_ENTRIES
-              value: "50000"
+              value: "200000"
             - name: CACHE_ENTRY_BYTES
               value: "3072"
             - name: CACHE_FILL_SECONDS
